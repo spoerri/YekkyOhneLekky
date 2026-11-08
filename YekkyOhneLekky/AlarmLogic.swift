@@ -471,7 +471,7 @@ class AlarmLogic {
             }
             upcoming.sort { $0.date < $1.date }
 
-            //Days of yom tov, rosh chodesh, nationals etc. (not weekdays or one offs) that matter: their alarm is enabled, or it's disabled but an enabled alarm that outranks it rings that day.
+            //Days of yom tov, rosh chodesh, nationals etc. (not weekdays, Saturday or one offs) that matter: their alarm is enabled, or it's disabled but an enabled alarm that outranks it rings that day.
             //maybeDayToFire is the special day itself, even when another alarm overrides it there.
             let today = AlarmModel.day(now)
             var specialDays: [UpcomingAlarm] = []
@@ -495,9 +495,9 @@ class AlarmLogic {
         }
     }
     
-    //the alarms of particular days, as opposed to weekdays and one offs
+    //the alarms of particular days, as opposed to weekdays (Saturday included, as it's set by weekday) and one offs
     private class func isSpecial(_ alarm: AlarmModel) -> Bool {
-        return alarm.alarmType != .weekDay && alarm.alarmType != .explicit
+        return ![.weekDay, .saturday, .explicit].contains(alarm.alarmType)
     }
     
     private class func getNextAndCancelTheRest(_ now: Date, _ modelContext: ModelContext) throws -> AlarmModel? {

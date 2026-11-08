@@ -110,7 +110,10 @@ struct EditAlarmView: View {
             }
             if alarmName != AlarmLogic.Once || isEnabled {
                 DatePicker("Time", selection: $selectedTime, displayedComponents: .hourAndMinute)
-                    .onChange(of: selectedTime) { updateDayToFire() }
+                    .onChange(of: selectedTime) {
+                        updateDayToFire()
+                        isEnabled = true
+                    }
             }
             Toggle("Enabled", isOn: $isEnabled)
                 .onChange(of: isEnabled, initial: true) {

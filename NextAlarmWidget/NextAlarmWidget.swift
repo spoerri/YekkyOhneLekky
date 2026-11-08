@@ -16,14 +16,14 @@ struct NextAlarmWidget: Widget {
         }
         .configurationDisplayName("Next Alarm")
         .description("See when your next YekkyOhneLekky alarm will ring.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
 struct NextAlarmEntry: TimelineEntry {
     let date: Date
     let alarm: UpcomingAlarm?
-    var specialDay: UpcomingAlarm? = nil //the next special day, when the next alarm isn't for one; only the medium widget has room for it
+    var specialDay: UpcomingAlarm? = nil //the next special day, when the next alarm isn't for one; only the small widget has room for it
 }
 
 struct NextAlarmProvider: TimelineProvider {
@@ -81,62 +81,41 @@ struct NextAlarmView: View {
             circular
         case .accessoryRectangular:
             rectangular
-        case .systemMedium:
-            medium
         default:
             small
         }
     }
 
-    //the very next alarm, and the next special day beside it if there is one to show
-    private var medium: some View {
-        HStack(spacing: 16) {
-            small
-            if let specialDay = entry.specialDay {
-                Divider()
-                VStack(alignment: .leading, spacing: 2) {
-                    Image(systemName: "calendar")
-                        .font(.title3)
-                        .foregroundStyle(.orange)
-                    Spacer(minLength: 0)
-                    Text(specialDay.name)
-                        .font(.headline)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                    //e.g. "on Monday", "on Nov 26"
-                    Text("on \(weekdayOrDate(specialDay.date))")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            }
-        }
-    }
-
+    //the very next alarm and, without icons, the next special day under it, e.g. "Wednesday / 7:00 / & Thanksgiving on Thursday"
     private var small: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Image(systemName: "alarm.fill")
-                .font(.title3)
-                .foregroundStyle(.orange)
-            Spacer(minLength: 0)
             if let alarm = entry.alarm {
                 Text(day(alarm.date))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Text(alarm.date, format: .dateTime.hour().minute())
-                    .font(.system(size: 36, weight: .semibold, design: .rounded))
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
                     .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                Text(alarm.name)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
             } else {
                 Text("No Alarms")
                     .font(.headline)
                     .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if let specialDay = entry.specialDay {
+                //the "&" sets it apart from the alarm above, whose time it doesn't share
+                Text("& \(specialDay.name) \(specialWhen(specialDay.date))")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+            } else if let alarm = entry.alarm {
+                //the alarm is itself for a special day (or there's none coming), so say which
+                Text(alarm.name)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -193,16 +172,22 @@ struct NextAlarmView: View {
         }
     }
 
-    //the day of the week within a week from the entry's time, otherwise the short date
-    private func weekdayOrDate(_ date: Date) -> String {
+    //For a special day: "today", "on" the day of the week within the coming 6 days (tomorrow included), otherwise "on" the short date.
+    //Never a week or more away: on a Wednesday, "on Thursday" reads as tomorrow, not the Thursday after.
+    private func specialWhen(_ date: Date) -> String {
         let calendar = Calendar.current
-        if let week = calendar.date(byAdding: .day, value: 7, to: calendar.startOfDay(for: entry.date)), date < week {
-            return date.formatted(.dateTime.weekday(.wide))
+        let today = calendar.startOfDay(for: entry.date)
+        if calendar.isDate(date, inSameDayAs: today) {
+            return String(localized: "today")
         }
-        return date.formatted(.dateTime.month(.abbreviated).day())
+        if let week = calendar.date(byAdding: .day, value: 7, to: today), date < week {
+            return String(localized: "on \(date.formatted(.dateTime.weekday(.wide)))")
+        }
+        return String(localized: "on \(date.formatted(.dateTime.month(.abbreviated).day()))")
     }
 
-    //relative to the entry's time rather than now, since the entries are worked out ahead of time
+    //For an alarm: "Today", "Tomorrow", the day of the week up to the same weekday next week (unambiguous, since today's is "Today"), otherwise the date.
+    //Relative to the entry's time rather than now, since the entries are worked out ahead of time.
     private func day(_ date: Date) -> String {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: entry.date)
@@ -212,27 +197,31 @@ struct NextAlarmView: View {
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), calendar.isDate(date, inSameDayAs: tomorrow) {
             return String(localized: "Tomorrow")
         }
-        if let week = calendar.date(byAdding: .day, value: 7, to: today), date < week {
+        if let eightDays = calendar.date(byAdding: .day, value: 8, to: today), date < eightDays {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 }
 
+//e.g. "2026-11-23 15:00", in the current time zone
+private func previewDate(_ s: String) -> Date {
+    let n = s.split(whereSeparator: { "- :".contains($0) }).map { Int($0)! }
+    return Calendar.current.date(from: DateComponents(year: n[0], month: n[1], day: n[2], hour: n[3], minute: n[4]))!
+}
+
+//A Wednesday alarm and a Thanksgiving one, both at 7:00, seen on Monday, Tuesday and Wednesday afternoon of Thanksgiving week, and the Wednesday before
 #Preview(as: .systemSmall) {
     NextAlarmWidget()
 } timeline: {
+    NextAlarmEntry(date: previewDate("2026-11-23 15:00"), alarm: UpcomingAlarm(date: previewDate("2026-11-25 07:00"), name: "Wednesday"),
+                   specialDay: UpcomingAlarm(date: previewDate("2026-11-26 00:00"), name: "Thanksgiving", isSpecial: true))
+    NextAlarmEntry(date: previewDate("2026-11-24 15:00"), alarm: UpcomingAlarm(date: previewDate("2026-11-25 07:00"), name: "Wednesday"),
+                   specialDay: UpcomingAlarm(date: previewDate("2026-11-26 00:00"), name: "Thanksgiving", isSpecial: true))
+    NextAlarmEntry(date: previewDate("2026-11-25 15:00"), alarm: UpcomingAlarm(date: previewDate("2026-11-26 07:00"), name: "Thanksgiving", isSpecial: true))
+    NextAlarmEntry(date: previewDate("2026-11-18 15:00"), alarm: UpcomingAlarm(date: previewDate("2026-11-25 07:00"), name: "Wednesday"),
+                   specialDay: UpcomingAlarm(date: previewDate("2026-11-26 00:00"), name: "Thanksgiving", isSpecial: true))
     NextAlarmEntry(date: .now, alarm: UpcomingAlarm(date: .now.addingTimeInterval(20*60*60), name: "Sun-Fri"))
-    NextAlarmEntry(date: .now, alarm: nil)
-}
-
-#Preview(as: .systemMedium) {
-    NextAlarmWidget()
-} timeline: {
-    NextAlarmEntry(date: .now, alarm: UpcomingAlarm(date: .now.addingTimeInterval(20*60*60), name: "Sun-Fri"),
-                   specialDay: UpcomingAlarm(date: Calendar.current.startOfDay(for: .now.addingTimeInterval(3*24*60*60)), name: "Rosh Chodesh"))
-    NextAlarmEntry(date: .now, alarm: UpcomingAlarm(date: .now.addingTimeInterval(20*60*60), name: "Sun-Fri"),
-                   specialDay: UpcomingAlarm(date: Calendar.current.startOfDay(for: .now.addingTimeInterval(20*24*60*60)), name: "Thanksgiving"))
     NextAlarmEntry(date: .now, alarm: nil)
 }
 

@@ -5,7 +5,7 @@ import WidgetKit
 nonisolated struct UpcomingAlarm: Codable, Hashable, Sendable {
     var date: Date
     var name: String
-    var isSpecial = false //yom tov, rosh chodesh, a national etc., rather than a weekday or one off
+    var isSpecial = false //yom tov, rosh chodesh, a national etc., rather than a weekday, Saturday or one off
 
     init(date: Date, name: String, isSpecial: Bool = false) {
         self.date = date
