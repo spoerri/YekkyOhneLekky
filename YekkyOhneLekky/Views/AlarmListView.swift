@@ -44,17 +44,12 @@ struct AlarmListView: View {
                     }.onTapGesture {
                         for alarm in alarms {
                             alarm.isEnabled = false
-                            do {
-                                try alarm.unschedule()
-                            } catch {
-                                AlarmLogger.shared.error("Couldn't disable")
-                                showAlert = true
-                            }
                         }
                         do {
-                            try modelContext.save()
+                            try AlarmLogic.cancelAll(modelContext) //saves too
                         } catch {
                             AlarmLogger.shared.error("Failed to disable all: \(error)")
+                            showAlert = true
                         }
                         AlarmLogic.publishUpcoming(Testable.Date(), modelContext)
                     }.sensoryFeedback(.warning, trigger: alarms)

@@ -200,7 +200,7 @@ class AlarmLogic {
             try await saveOtherAlarmsInGroup(modelContext, editingAlarm)
             try await saveEditingAlarm(modelContext, editingAlarm)
         }
-        try editingAlarm.unschedule()
+        editingAlarm.ids.removeAll() //its time or rings may have changed, so scheduleNext() lays it out again (getNextAndCancelTheRest() cancels the old ones)
         try await unoverride(now, modelContext, originalDayToFire)
         await scheduleNext(now, modelContext)
         printScheduledAlarms()
@@ -217,7 +217,6 @@ class AlarmLogic {
                         alarm.minute = editingAlarm.minute
                         alarm.isEnabled = editingAlarm.isEnabled
                     }
-                    try alarm.unschedule()
                     try updateOverrides(modelContext, alarm)
                 }
             }
@@ -229,7 +228,6 @@ class AlarmLogic {
             let alarmName = editingAlarm.nextDayToFire
             if alarmName != editingAlarm.name {
                 if let sameNamed = try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.name == alarmName})).first {
-                    try sameNamed.unschedule()
                     modelContext.delete(sameNamed)
                 }
                 editingAlarm.name = alarmName
@@ -265,7 +263,6 @@ class AlarmLogic {
                 alarm.daysOfWeek.subtract(editingAlarm.daysOfWeek)
                 if alarm.daysOfWeek.isEmpty {
 //                    AlarmLogger.shared.info("dayOfWeek alarm left empty, deleting")
-                    try alarm.unschedule()
                     modelContext.delete(alarm)
                 } else {
                     alarm.name = AlarmModel.nameFromDaysOfWeek(alarm.daysOfWeek)
@@ -305,6 +302,8 @@ class AlarmLogic {
      Currently unsupported: detecting that a weekday alarm in the coming week is overridden by the second day of rosh chodesh, or by the second-and-later days of chol hamoed. Until this is supported, updateOverrides() needs to be called by rescheduleDay() so that we'll get the overrides right by the day before they're needed.
      */
     private class func updateOverrides(_ modelContext: ModelContext, _ alarm: AlarmModel) throws {
+        //whatever changed, scheduleNext() lays it out again if it's next (getNextAndCancelTheRest() cancels the old ones)
+        alarm.ids.removeAll()
         if alarm.isExtra || !alarm.isEnabled {
             return
         }
@@ -314,7 +313,7 @@ class AlarmLogic {
         if alarm.nextDayToFire == AlarmModel.never {
             return //no day to lose, e.g. a special shabbos that doesn't come in the years getChagim() looks at; two such mustn't conflict on never
         }
-        
+
         let overridingWeekdays = try getWeekdaysWithAlarmsThatOverride(modelContext, alarm)
         while overridingWeekdays.contains(dayOfWeek(alarm.nextDayToFire)) {
             alarm.nextDayToFire = try getNextDayToFire(AlarmModel.addingDays(alarm.nextDayToFire, 1), alarm)
@@ -374,12 +373,19 @@ class AlarmLogic {
         let current = timeZoneID ?? TimeZone.current.identifier
         if let previous = defaults.string(forKey: scheduledTimeZoneKey), previous != current {
             AlarmLogger.shared.info("time zone changed from \(previous) to \(current)")
-            for alarm in try modelContext.fetch(FetchDescriptor<AlarmModel>()) where !alarm.ids.isEmpty {
-                try alarm.unschedule()
-            }
-            try modelContext.save()
+            try cancelAll(modelContext)
         }
         defaults.set(current, forKey: scheduledTimeZoneKey) //only once they're out, so a failure tries again next time
+    }
+    
+    public class func cancelAll(_ modelContext: ModelContext) throws {
+        for alarm in try Manager.alarms {
+            try Manager.cancel(id: alarm.id)
+        }
+        for alarm in try modelContext.fetch(FetchDescriptor<AlarmModel>()) where !alarm.ids.isEmpty {
+            alarm.ids.removeAll()
+        }
+        try modelContext.save()
     }
     
     public class func rescheduleAll(_ now: Date, _ modelContext: ModelContext) async throws {
@@ -399,7 +405,7 @@ class AlarmLogic {
         let dueDay = dueAlarm.maybeDayToFire
         //filtered all at once before rescheduling any of them, since rescheduling one changes which of the others look overridden
         for alarm in try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.maybeDayToFire == dueDay })).filter({ $0 === dueAlarm || $0.isOverridden }) {
-            try alarm.unschedule()
+            alarm.ids.removeAll()
             if alarm.alarmType == .explicit {
                 alarm.isEnabled = false //to allow e.g. explicit fired at 6am, then at 7am user schedules daily alarm for 8am
                 continue
@@ -422,14 +428,15 @@ class AlarmLogic {
         do {
             let next = try getNextAndCancelTheRest(now, modelContext)
             guard let next = next else {
+                AlarmLogger.shared.info("no alarms scheduled")
                 return
             }
             if !next.ids.isEmpty {
                 if try isFullyScheduled(now, next) {
                     return //already scheduled; wait for its time to pass
                 }
-                AlarmLogger.shared.info("only partially scheduled!")
-                try next.unschedule() //AlarmKit lost some of it, so start over
+                AlarmLogger.shared.info("\(next.name) only partially scheduled!")
+                try cancelAll(modelContext)
             }
             let soundConfig = getSound(next)
             var date = try next.getAlarmDateAndTime()
@@ -521,9 +528,6 @@ class AlarmLogic {
                     AlarmLogger.shared.info("currently alerting \(date.formatted())")
                     continue
                 }
-                AlarmLogger.shared.info("surprising unsched \(date.formatted())")
-            } else {
-                AlarmLogger.shared.info("surprising unsched \(alarm.id)!")
             }
             try Manager.cancel(id: alarm.id)
         }
@@ -579,8 +583,7 @@ class AlarmLogic {
             return
         }
         AlarmLogger.shared.info("unscheduling \(alarm.name)")
-        try alarm.unschedule()
-        try modelContext.save()
+        try cancelAll(modelContext)
         try await AlarmLogic.rescheduleDay(now, modelContext, alarm)
     }
     
@@ -731,7 +734,7 @@ class AlarmLogic {
                 snapshot += "* \(date): \(timesForDateAbbrev[date]?.joined(separator: " ") ?? "?")\n"
             }
             AlarmLogger.shared.info("Snapshot:\n\(snapshot)")
-            //TODO print configured alarms
+            //TODO print configured alarms?
         } catch {
             AlarmLogger.shared.error("Couldn't print scheduled alarms: \(error)")
         }

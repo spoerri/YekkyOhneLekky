@@ -143,35 +143,6 @@ class AlarmModel {
         return try getAlarmDateAndTime(maybeDayToFire).addingTimeInterval((Double(1+repetitions))*(duration+repetitionDelay)) <= now
     }
     
-    func unschedule() throws {
-        var scheduled = Dictionary<UUID, String>()
-        for alarm in try AlarmLogic.Manager.alarms {
-            if case let .fixed(date) = alarm.schedule {
-                scheduled[alarm.id] = date.formatted()
-            } else {
-                AlarmLogger.shared.info("unsched not fixed?!: \(alarm.id)") //app only uses fixed!
-            }
-        }
-        var expiredCount = 0
-        for id in ids {
-            do {
-                if let d = scheduled[id] {
-                    AlarmLogger.shared.info("unsched \(d)")
-                    try AlarmLogic.Manager.cancel(id: id)
-                } else {
-                    expiredCount += 1
-                }
-                ids.removeAll(where: { $0 == id })
-            } catch {
-                AlarmLogger.shared.error("could not unschedule \(id)!")
-            }
-        }
-        
-        if expiredCount > 0 {
-            AlarmLogger.shared.info("unsched \(expiredCount) expired")
-        }
-    }
-    
     static func nameFromDaysOfWeek(_ daysOfWeek: Set<String>) -> String {
         if daysOfWeek.count == 6 {
             return "Sun-Fri" //otherwise it's too long
