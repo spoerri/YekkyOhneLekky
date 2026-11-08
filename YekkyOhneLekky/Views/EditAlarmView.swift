@@ -211,7 +211,17 @@ struct EditAlarmView: View {
     
     //for the "Next date:", which isn't shown for one offs: their day is picked, not worked out
     private func updateDayToFire() {
-        if alarmType == .explicit || (alarmType == .weekDay && daysOfWeek.isEmpty) {
+        if alarmType == .explicit {
+            //the date shown is picked, but not one whose time has passed, which would never ring
+            let components = Calendar.current.dateComponents([.hour, .minute], from: selectedTime)
+            let day = AlarmLogic.comingDayForOneOff(nextDayToFire, hour: components.hour!, minute: components.minute!, Testable.Date())
+            if day != nextDayToFire {
+                nextDayToFire = day
+                maybeDayToFire = day
+            }
+            return
+        }
+        if alarmType == .weekDay && daysOfWeek.isEmpty {
             return //an empty daysOfWeek isn't saved anyway, so keep showing the last day
         }
         let day = EditAlarmView.getNextDayToFire(selectedTime, editingAlarm, daysOfWeek)
@@ -258,6 +268,12 @@ struct EditAlarmView: View {
             editingAlarm.minute = Calendar.current.component(.minute, from: selectedTime)
             editingAlarm.maybeDayToFire = maybeDayToFire
             editingAlarm.nextDayToFire = nextDayToFire
+            if alarmType == .explicit && isEnabled {
+                //again at saving, for a time that passed while the screen was open
+                let day = AlarmLogic.comingDayForOneOff(nextDayToFire, hour: editingAlarm.hour, minute: editingAlarm.minute, Testable.Date())
+                editingAlarm.maybeDayToFire = day
+                editingAlarm.nextDayToFire = day
+            }
             AlarmLogger.shared.info("saveAlarm: \(editingAlarm.name)")
             //TODO should actually not save any changes if there's an exception in AlarmLogic
             try await AlarmLogic.saveAlarm(Testable.Date(), modelContext, editingAlarm, originalDaysOfWeek, originalDayToFire)

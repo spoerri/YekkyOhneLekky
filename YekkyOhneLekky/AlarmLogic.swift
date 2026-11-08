@@ -13,6 +13,7 @@ class AlarmLogic {
     public static nonisolated let Once = "Just once" //TODO make a separate alarm type from .explicit to avoid forgetting to check?
     public static nonisolated let RoshChodesh = "Rosh Chodesh"
     public static nonisolated let CholHamoed = "Chol Hamoed"
+    public static nonisolated let ShabbatChanukah = "Shabbat Chanukah" //the second one, when there is one, adds " 2"
     //Stored day names are always these English ones, Sunday first like Calendar's weekday numbers, so they mean the same whatever the phone's language is or later becomes. Only what's displayed is localized, by index.
     public static nonisolated let allDaysOfWeek = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     public static let groupLabel: [AlarmType: String] = [.yomTov: "yomim tovim", .explicit: "one offs", .national: "nationals", .fast: "fasts", .specialSaturday: "special shabboses"]
@@ -60,7 +61,12 @@ class AlarmLogic {
             
         let holidayFilter: (HEvent) -> Bool = { ((il && !$0.flags.contains(.CHUL_ONLY)) || (!il && !$0.flags.contains(.IL_ONLY)))
             && (!$0.flags.isDisjoint(with: holidayTypes)
-                || $0.desc == "Purim" || $0.desc.contains("Yom Kippur") || $0.desc.contains("Hoshana") || ($0.desc.starts(with:"Chanuka") && !$0.flags.contains(.EREV)))
+                || $0.desc == "Purim"
+                || $0.desc.contains("Yom Kippur")
+                || $0.desc == "Erev Pesach"
+                || $0.desc == "Tish'a B'Av"
+                || $0.desc.contains("Hoshana")
+                || ($0.desc.starts(with:"Chanuka") && !$0.flags.contains(.EREV)))
             }
         
         let thisYears = Hebcal.getAllHolidaysForYear(year: htoday.yy).filter(holidayFilter).filter{ $0.hdate >= htoday }
@@ -114,10 +120,10 @@ class AlarmLogic {
     }
     
     private static func addForShabbosChanukah(_ all: inout [HEvent], _ year: Int) {
-        var n = 1
         for s in all.filter({ $0.desc.starts(with:"Chanuka") && $0.hdate.dow() == .SAT}) {
-            all.append(HEvent(hdate: s.hdate, desc: "Shabbat Chanukah \(n)", flags: .SPECIAL_SHABBAT))
-            n+=1
+            //Chanukah has a second Shabbos only when it starts on one, and then it's the 8th day. Named by that rather than by counting, since a first that's already past isn't in the list, and the second would take its name.
+            let desc = s.desc == "Chanukah: 8th Day" ? ShabbatChanukah + " 2" : ShabbatChanukah
+            all.append(HEvent(hdate: s.hdate, desc: desc, flags: .SPECIAL_SHABBAT))
         }
         all.removeAll(where: { $0.desc.starts(with:"Chanuka") })
     }
@@ -225,7 +231,8 @@ class AlarmLogic {
     
     private static func saveEditingAlarm(_ modelContext: ModelContext, _ editingAlarm: AlarmModel) async throws {
         if editingAlarm.name != AlarmLogic.Once && editingAlarm.alarmType == AlarmType.explicit {
-            let alarmName = editingAlarm.nextDayToFire
+            //named as saveNewOneOffAlarm names it: an extra by its day and time, so it doesn't take (and delete) the name of that day's one off
+            let alarmName = oneOffName(editingAlarm)
             if alarmName != editingAlarm.name {
                 if let sameNamed = try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.name == alarmName})).first {
                     modelContext.delete(sameNamed)
@@ -234,6 +241,25 @@ class AlarmLogic {
             }
         }
         try updateOverrides(modelContext, editingAlarm)
+    }
+    
+    private static func oneOffName(_ alarm: AlarmModel) -> String {
+        return alarm.isExtra ? alarm.nextDayToFire + " " + alarm.timeString : alarm.nextDayToFire
+    }
+    
+    //A one off's picked day, or if its time on that day has already passed (e.g. the time was changed to tomorrow morning while the date still showed today), the next day its time is still to come
+    public class func comingDayForOneOff(_ day: String, hour: Int, minute: Int, _ now: Date) -> String {
+        func time(on day: String) -> Date? {
+            return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: AlarmModel.date(day))
+        }
+        guard let picked = time(on: day), picked <= now else {
+            return day
+        }
+        let today = AlarmModel.day(now)
+        if let todays = time(on: today), todays > now {
+            return today
+        }
+        return AlarmModel.addingDays(today, 1)
     }
     
     private static func saveWeekDayAlarms(_ modelContext: ModelContext, _ editingAlarm: AlarmModel, _ originalDaysOfWeek: Set<String>) async throws {
@@ -258,6 +284,7 @@ class AlarmLogic {
             newAlarm.isEnabled = false
             modelContext.insert(newAlarm)
         }
+        var shrunk: [AlarmModel] = []
         for alarm in try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: weekDayPredicate)) {
             if !editingAlarm.daysOfWeek.isDisjoint(with: alarm.daysOfWeek) && alarm != editingAlarm {
                 alarm.daysOfWeek.subtract(editingAlarm.daysOfWeek)
@@ -266,6 +293,10 @@ class AlarmLogic {
                     modelContext.delete(alarm)
                 } else {
                     alarm.name = AlarmModel.nameFromDaysOfWeek(alarm.daysOfWeek)
+                    //its next day may be one it just lost; left there, it would still ring that day, and could even win the day from editingAlarm
+                    alarm.maybeDayToFire = try getNextDayToFire(alarm.maybeDayToFire, alarm)
+                    alarm.nextDayToFire = alarm.maybeDayToFire
+                    shrunk.append(alarm)
                 }
             }
         }
@@ -273,11 +304,14 @@ class AlarmLogic {
         editingAlarm.maybeDayToFire = try getNextDayToFire(editingAlarm.maybeDayToFire, editingAlarm)
         editingAlarm.nextDayToFire = editingAlarm.maybeDayToFire
         try updateOverrides(modelContext, editingAlarm)
+        for alarm in shrunk {
+            try updateOverrides(modelContext, alarm) //on its new day
+        }
     }
     
     private static func saveNewOneOffAlarm(_ modelContext: ModelContext, _ editingAlarm: AlarmModel) async throws {
         let newAlarm = AlarmModel(
-            name: editingAlarm.isExtra ? editingAlarm.nextDayToFire + " " + editingAlarm.timeString : editingAlarm.nextDayToFire,
+            name: oneOffName(editingAlarm),
             alarmType: AlarmType.explicit,
             hour: editingAlarm.hour,
             minute: editingAlarm.minute,
@@ -616,6 +650,7 @@ class AlarmLogic {
     
     //TODO share more with getNextDayToFire?
     public static func initializeAlarms(_ today: String, _ modelContext: ModelContext) async throws {
+        rename(modelContext, from: "Shabbat Chanukah 1", to: ShabbatChanukah) //its old name, so it keeps its settings rather than a new one being made
         let chagim = getChagim(onOrAfter: today)
         
         let nextCholHamoed = day(chagim.first{ $0.flags.contains(.CHOL_HAMOED)}!)
@@ -701,8 +736,51 @@ class AlarmLogic {
         if alarm.name == SaturdayErevPesach { //handled here to not care whether hebcal considers it a special shabbos
             alarm.hour = 6
         }
+        let copiedFromGroup = copyFromGroup(modelContext, alarm)
         AlarmLogger.shared.info("initializeAlarm: \(alarm.name)")
         modelContext.insert(alarm)
+        if copiedFromGroup && alarm.isEnabled {
+            do {
+                try updateOverrides(modelContext, alarm) //e.g. over the Saturday alarm that day
+            } catch {
+                AlarmLogger.shared.error("Could not update overrides for \(alarm.name): \(error)")
+            }
+        }
+    }
+    
+    //A special shabbos that first comes within the years getChagim() looks at (e.g. a second Shabbat Chanukah, or Vayakhel Pekudei) is set up like the rest of its group, as saveOtherAlarmsInGroup() would have, rather than disabled. Only special shabboses: the other groups' names come every year, so they're all made at first launch, with their own default times.
+    private static func copyFromGroup(_ modelContext: ModelContext, _ alarm: AlarmModel) -> Bool {
+        guard alarm.isGrouped && alarm.alarmType == .specialSaturday else {
+            return false
+        }
+        let typeRaw = alarm.alarmTypeRaw
+        let alarmName = alarm.name
+        do {
+            guard let member = try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.isGrouped && $0.alarmTypeRaw == typeRaw && $0.name != alarmName })).first else {
+                return false
+            }
+            alarm.copyConfigFrom(member)
+            alarm.hour = member.hour
+            alarm.minute = member.minute
+            alarm.isEnabled = member.isEnabled
+            return true
+        } catch {
+            AlarmLogger.shared.error("Could not copy group settings to \(alarm.name): \(error)")
+            return false
+        }
+    }
+    
+    private static func rename(_ modelContext: ModelContext, from oldName: String, to newName: String) {
+        do {
+            guard let old = try modelContext.fetch(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.name == oldName })).first,
+                  try modelContext.fetchCount(FetchDescriptor<AlarmModel>(predicate: #Predicate<AlarmModel> { $0.name == newName })) == 0 else {
+                return
+            }
+            AlarmLogger.shared.info("renaming \(oldName) to \(newName)")
+            old.name = newName
+        } catch {
+            AlarmLogger.shared.error("Could not rename \(oldName): \(error)")
+        }
     }
     
     public static func printScheduledAlarms() {

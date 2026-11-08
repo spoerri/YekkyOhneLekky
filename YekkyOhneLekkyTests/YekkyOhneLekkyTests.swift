@@ -458,6 +458,104 @@ struct YekkyOhneLekkyTests {
         #expect(mock.scheduled.count == 1) //scheduled again, at its local time in whatever zone the phone is now in
     }
     
+    //bug: at night, a one off's time changed to the next morning stayed on today, already past, so it never rang
+    @Test func oneOffWithPassedTimeMovesToTheNextDay() throws {
+        let sunday = ISO8601DateFormatter().date(from:"2026-08-02T16:00:00Z")!
+        let night = at(22, 0, on: sunday)
+        let today = AlarmModel.day(night)
+        let tomorrow = AlarmModel.addingDays(today, 1)
+        #expect(AlarmLogic.comingDayForOneOff(today, hour: 6, minute: 0, night) == tomorrow)
+        #expect(AlarmLogic.comingDayForOneOff(today, hour: 23, minute: 0, night) == today)
+        #expect(AlarmLogic.comingDayForOneOff(AlarmModel.addingDays(today, 3), hour: 6, minute: 0, night) == AlarmModel.addingDays(today, 3))
+        //a day already past entirely comes forward to the next time it's still to come
+        #expect(AlarmLogic.comingDayForOneOff(AlarmModel.addingDays(today, -2), hour: 23, minute: 0, night) == today)
+    }
+    
+    //bug: an alarm that lost its next day to another weekly alarm still rang that day, and even took it from the alarm it was given to
+    @Test func weekdayGivenToAnotherAlarmMovesTheOldOneOff() async throws {
+        let wednesday = ISO8601DateFormatter().date(from:"2026-08-05T16:00:00Z")!
+        let thursday = Calendar.current.date(byAdding: .day, value: 1, to: wednesday)!
+        let sunday = Calendar.current.date(byAdding: .day, value: 4, to: wednesday)!
+        let fiveDays: Set<String> = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday"]
+        let old = AlarmModel(name: AlarmModel.nameFromDaysOfWeek(fiveDays), alarmType: .weekDay, daysOfWeek: fiveDays, hour: 6, minute: 30, maybeDayToFire: AlarmModel.day(thursday), nextDayToFire: AlarmModel.day(thursday), duration: AlarmModel.FullDuration, repetitions: 0)
+        let friday = AlarmModel(name: "Friday", alarmType: .weekDay, daysOfWeek: ["Friday"], hour: 7, minute: 30, maybeDayToFire: AlarmModel.addingDays(AlarmModel.day(thursday), 1), nextDayToFire: AlarmModel.addingDays(AlarmModel.day(thursday), 1), duration: AlarmModel.FullDuration, repetitions: 0)
+        context.insert(old)
+        context.insert(friday)
+        
+        //as EditAlarmView does when Thursday is added to the Friday alarm
+        let originalDayToFire = friday.nextDayToFire
+        friday.daysOfWeek = ["Thursday", "Friday"]
+        friday.maybeDayToFire = AlarmModel.day(thursday)
+        friday.nextDayToFire = AlarmModel.day(thursday)
+        try await AlarmLogic.saveAlarm(wednesday, context, friday, ["Friday"], originalDayToFire)
+        
+        #expect(old.daysOfWeek == ["Sunday", "Monday", "Tuesday", "Wednesday"])
+        #expect(old.nextDayToFire == AlarmModel.day(sunday))
+        #expect(friday.nextDayToFire == AlarmModel.day(thursday))
+        #expect(!friday.isOverridden)
+        #expect(mock.scheduled.values.sorted().elementsEqual([at(7, 30, on: thursday)]))
+    }
+    
+    //bug: saving an extra renamed it to just its day, deleting that day's one off
+    @Test func editingAnExtraKeepsThatDaysOneOff() async throws {
+        let sunday = ISO8601DateFormatter().date(from:"2026-08-02T16:00:00Z")!
+        let tuesday = Calendar.current.date(byAdding: .day, value: 2, to: sunday)!
+        let day = AlarmModel.day(tuesday)
+        let oneOff = AlarmModel(name: day, alarmType: .explicit, hour: 7, minute: 0, maybeDayToFire: day, nextDayToFire: day, duration: AlarmModel.FullDuration, repetitions: 0)
+        let nap = AlarmModel(name: day + " 14:00", alarmType: .explicit, hour: 14, minute: 0, maybeDayToFire: day, nextDayToFire: day, isExtra: true, duration: AlarmModel.FullDuration, repetitions: 0)
+        context.insert(oneOff)
+        context.insert(nap)
+        
+        nap.duration = 60
+        try await AlarmLogic.saveAlarm(sunday, context, nap, Set())
+        
+        let all = try context.fetch(FetchDescriptor<AlarmModel>())
+        #expect(all.contains { $0 === oneOff })
+        #expect(oneOff.name == day && oneOff.isEnabled)
+        #expect(nap.name == day + " 14:00")
+        #expect(mock.scheduled.values.sorted().elementsEqual([at(7, 0, on: tuesday)]))
+        
+        //changing its time renames it to match
+        nap.hour = 15
+        try await AlarmLogic.saveAlarm(sunday, context, nap, Set())
+        #expect(nap.name == day + " 15:00")
+        #expect(try context.fetch(FetchDescriptor<AlarmModel>()).contains { $0 === oneOff })
+    }
+    
+    //Chanukah 5787 has two Shabboses, Dec 5 and Dec 12 2026
+    //bug: once the first was past, the second was named "Shabbat Chanukah 1", so the first one's alarm rang on it too
+    @Test func secondShabbatChanukahKeepsItsName() throws {
+        let afterTheFirst = "2026-12-06"
+        let first = AlarmModel(name: AlarmLogic.ShabbatChanukah, alarmType: .specialSaturday, hour: 7, minute: 30, maybeDayToFire: AlarmModel.never, nextDayToFire: AlarmModel.never)
+        let second = AlarmModel(name: AlarmLogic.ShabbatChanukah + " 2", alarmType: .specialSaturday, hour: 7, minute: 30, maybeDayToFire: AlarmModel.never, nextDayToFire: AlarmModel.never)
+        #expect(try AlarmLogic.getNextDayToFire("2026-11-08", first) == "2026-12-05")
+        #expect(try AlarmLogic.getNextDayToFire(afterTheFirst, second) == "2026-12-12")
+        #expect(try AlarmLogic.getNextDayToFire(afterTheFirst, first) == AlarmModel.never) //not this year's second; next year's Chanukah comes into view once this one's over
+        let afterChanukah = "2026-12-13"
+        #expect(try AlarmLogic.getNextDayToFire(afterChanukah, first) == "2027-12-25")
+        #expect(try AlarmLogic.getNextDayToFire(afterChanukah, second) == "2028-01-01") //5788 starts on Shabbos too
+    }
+    
+    //bug: a special shabbos first made after its group was set up was disabled, so the plain Saturday alarm rang that day
+    @Test func newSpecialShabbosTakesItsGroupsSettings() async throws {
+        let configured = AlarmModel(name: "Shabbat HaGadol", alarmType: .specialSaturday, hour: 6, minute: 45, maybeDayToFire: AlarmModel.never, nextDayToFire: AlarmModel.never, isEnabled: true, isGrouped: true, duration: 120, repetitions: 3)
+        let renamed = AlarmModel(name: "Shabbat Chanukah 1", alarmType: .specialSaturday, hour: 7, minute: 10, maybeDayToFire: "2026-12-05", nextDayToFire: "2026-12-05", isEnabled: true)
+        context.insert(configured)
+        context.insert(renamed)
+        
+        try await AlarmLogic.initializeAlarms("2026-11-08", context)
+        
+        let all = try context.fetch(FetchDescriptor<AlarmModel>())
+        let second = try #require(all.first { $0.name == AlarmLogic.ShabbatChanukah + " 2" })
+        #expect(second.isEnabled && second.hour == 6 && second.minute == 45 && second.duration == 120 && second.repetitions == 3)
+        #expect(second.maybeDayToFire == "2026-12-12")
+        //the old "Shabbat Chanukah 1" is renamed, with its own settings, rather than replaced
+        #expect(!all.contains { $0.name == "Shabbat Chanukah 1" })
+        #expect(renamed.name == AlarmLogic.ShabbatChanukah && renamed.hour == 7 && renamed.minute == 10)
+        //other groups still get their own default times
+        #expect(all.first { $0.name == "Yom Kippur" }?.hour == 6)
+    }
+    
     func at(_ hour: Int, _ minute: Int, on: Date) -> Date {
         return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: on)!
     }
