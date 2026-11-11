@@ -37,13 +37,13 @@ YekkyOhneLekky provides shabbos and yom tov wake-up alarms that don't bother peo
 
 YekkyOhneLekky also automatically sets jewish holiday alarms appropriately based on the jewish calendar. If you go to the same minyan for each holiday from year to year, you'll never have to worry about resetting that alarm; it'll continue to ring at the same time automatically on the right date each year.
 
-YekkyOhneLekky can even relieve you of turning off your regular weekday alarms before holidays. Put those alarms in Yekky instead of Apple's standard Clock, and they'll only be used on non-holidays. It supports different alarms for US national holidays, as well as rosh chodesh, fasts, and holidays without an issur melacha. For now, please remember to manually update your alarms for erev pesach falling on shabbos, yomim noraim selichos, behab, minyanim that are close to zman talis or zman kriyas shema, and anything you don't see an entry for in the app.
+YekkyOhneLekky can even relieve you of turning off your regular weekday alarms before holidays. Put those alarms in Yekky instead of Apple's standard Clock, and they'll only be used on non-holidays. It supports different alarms for US national holidays, as well as rosh chodesh, fasts, and holidays without an issur melacha. For now, please remember to manually update your alarms for yomim noraim selichos, behab, minyanim that are close to zman talis or zman kriyas shema, and anything you don't see an entry for in the app.
 
 Yekky should be smart about multiple alarms occurring on the same morning; it prefers the sensible one. “One off”s beat yom tov, yom tov beats shabbos, shabbos beats national holidays, national holidays beat rosh chodesh, and rosh chodesh beats weekdays (e.g. Tuesday). (Fasts and chol hamoed have the same precedence as rosh chodesh. Sundays have the same precedence as national holidays.) The simple explanation is that on “work days”, shacharis is often scheduled to enable people to get to work on time.
 
 To ring more than one alarm on a day, use the "Just Once" row, and select "Extra (e.g. for a nap). Currently there is no support for multiple recurring alarms on the same day, so you have to manually set them each week if desired.
 
-If you want Yekky to ring more than one independent alarm before you touch your phone, make sure that Yekky is running (at least in the background) and that your phone will not power save (between the alarms). This includes cases like a "two day yom tov" and using an Extra alarm. If your phone was powered off when an alarm should've rung, make sure to start Yekky when you turn it back on.
+If you want Yekky to ring more than one alarm before you touch your phone, make sure that Yekky is running (at least in the background) and that your phone will not power save (between the alarms). This includes cases like a "two day yom tov" and using an Extra alarm. If your phone was powered off when an alarm should've rung, make sure to start Yekky when you turn it back on.
 
 You can [visit our FAQ on the web](https://www.yekky.spoer.org/home/faq) for more info.
 

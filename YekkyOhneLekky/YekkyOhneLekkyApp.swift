@@ -42,6 +42,7 @@ struct YekkyOhneLekkyApp: App {
         AlarmLogger.shared.modelContext = container.mainContext
         let alarmActorCopy = alarmActor
         AppDependencyManager.shared.add { alarmActorCopy }
+        BackgroundRefresh.register(alarmActorCopy) //must be before launch finishes, which is after the App's init
     }
     
     var body: some Scene {
@@ -66,21 +67,62 @@ struct YekkyOhneLekkyApp: App {
                 BackgroundRefresh.submit()
             }
         }
-        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
-            BackgroundRefresh.submit() //request the next run first, so the chain continues even if iOS cuts this one short
-            AlarmLogger.shared.info("running background task")
-            do {
-                try await alarmActor.scheduleNextAlarms()
-            } catch {
-                AlarmLogger.shared.error("scheduleNextAlarms failed: \(String(describing: error))")
-            }
-        }
     }
 }
 
 enum BackgroundRefresh {
     nonisolated static let identifier = "YekkyOhneLekky.refresh"
     nonisolated static let interval = Duration.seconds(3 * 60 * 60)
+    
+    //Registered with BGTaskScheduler directly: SwiftUI's .backgroundTask only handles app refresh tasks, not processing tasks
+    nonisolated static func register(_ alarmActor: AlarmActor) {
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+            run(task, alarmActor)
+        }
+        if !registered {
+            AlarmLogger.shared.error("Could not register bg task \(identifier)")
+        }
+    }
+    
+    nonisolated private static func run(_ task: BGTask, _ alarmActor: AlarmActor) {
+        submit() //request the next run first, so the chain continues even if iOS cuts this one short
+        AlarmLogger.shared.info("running BACKGROUND task")
+        let completion = Completion(task)
+        let work = Task {
+            do {
+                try await alarmActor.scheduleNextAlarms()
+            } catch {
+                AlarmLogger.shared.error("scheduleNextAlarms failed: \(String(describing: error))")
+            }
+            completion.complete(success: true)
+        }
+        task.expirationHandler = {
+            AlarmLogger.shared.info("background task expired")
+            work.cancel()
+            completion.complete(success: false)
+        }
+    }
+    
+    //iOS wants setTaskCompleted exactly once, and the work and the expiration can race to it
+    nonisolated private final class Completion: @unchecked Sendable {
+        private let task: BGTask
+        private let lock = NSLock()
+        private var isDone = false
+        
+        init(_ task: BGTask) {
+            self.task = task
+        }
+        
+        func complete(success: Bool) {
+            lock.lock()
+            defer { lock.unlock() }
+            if isDone {
+                return
+            }
+            isDone = true
+            task.setTaskCompleted(success: success)
+        }
+    }
     
     nonisolated static func submit() {
 //        let request = BGAppRefreshTaskRequest(identifier: identifier)
