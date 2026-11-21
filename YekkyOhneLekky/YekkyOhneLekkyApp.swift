@@ -71,22 +71,28 @@ struct YekkyOhneLekkyApp: App {
 }
 
 enum BackgroundRefresh {
-    nonisolated static let identifier = "YekkyOhneLekky.refresh"
+    //Both kinds are asked for, since iOS runs them in different conditions: processing tasks mostly when the phone is idle and charging (e.g. overnight), app refresh tasks briefly on battery too, as often as it thinks the app is used. Neither is guaranteed. Each kind needs its own identifier, listed in Info.plist's BGTaskSchedulerPermittedIdentifiers.
+    nonisolated static let identifier = "YekkyOhneLekky.refresh" //processing
+    nonisolated static let appRefreshIdentifier = "YekkyOhneLekky.appRefresh"
     nonisolated static let interval = Duration.seconds(3 * 60 * 60)
+    //shorter, as app refresh runs are brief and the earliest time is only a floor: it gives iOS more chances, e.g. between a Shabbos alarm and the next day's
+    nonisolated static let appRefreshInterval = Duration.seconds(60 * 60)
     
-    //Registered with BGTaskScheduler directly: SwiftUI's .backgroundTask only handles app refresh tasks, not processing tasks
+    //Registered with BGTaskScheduler directly: SwiftUI's .backgroundTask only handles app refresh tasks, not processing tasks, and registering an identifier twice crashes
     nonisolated static func register(_ alarmActor: AlarmActor) {
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
-            run(task, alarmActor)
-        }
-        if !registered {
-            AlarmLogger.shared.error("Could not register bg task \(identifier)")
+        for id in [identifier, appRefreshIdentifier] {
+            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+                run(task, alarmActor)
+            }
+            if !registered {
+                AlarmLogger.shared.error("Could not register bg task \(id)")
+            }
         }
     }
     
     nonisolated private static func run(_ task: BGTask, _ alarmActor: AlarmActor) {
         submit() //request the next run first, so the chain continues even if iOS cuts this one short
-        AlarmLogger.shared.info("running BACKGROUND task")
+        AlarmLogger.shared.info("running BACKGROUND task (\(task is BGProcessingTask ? "processing" : "app refresh"))")
         let completion = Completion(task)
         let work = Task {
             do {
@@ -124,20 +130,27 @@ enum BackgroundRefresh {
         }
     }
     
+    //Asks for the next run of each kind, replacing any already asked for
     nonisolated static func submit() {
-//        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        let request = BGProcessingTaskRequest(identifier: identifier)
+        let processing = BGProcessingTaskRequest(identifier: identifier)
         //these are the default, but why not be explicit
-        request.requiresExternalPower = false
-        request.requiresNetworkConnectivity = false
-        request.earliestBeginDate = Date(timeIntervalSinceNow: interval  / .seconds(1))
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            BGTaskScheduler.shared.getPendingTaskRequests { pending in
-                AlarmLogger.shared.info(pending.map { "refresh after \($0.earliestBeginDate?.formatted(date: .omitted, time: .shortened) ?? "?")" }.joined(separator: ", "))
+        processing.requiresExternalPower = false
+        processing.requiresNetworkConnectivity = false
+        processing.earliestBeginDate = Date(timeIntervalSinceNow: interval / .seconds(1))
+        
+        let appRefresh = BGAppRefreshTaskRequest(identifier: appRefreshIdentifier)
+        appRefresh.earliestBeginDate = Date(timeIntervalSinceNow: appRefreshInterval / .seconds(1))
+        
+        for request in [processing, appRefresh] as [BGTaskRequest] {
+            do {
+                try BGTaskScheduler.shared.submit(request)
+            } catch {
+                //e.g. Background App Refresh is off in Settings, or Low Power Mode is on, for the app refresh one
+                AlarmLogger.shared.error("Could not submit bg task request \(request.identifier): \(String(describing: error))")
             }
-        } catch {
-            AlarmLogger.shared.error("Could not submit bg task request: \(String(describing: error))")
+        }
+        BGTaskScheduler.shared.getPendingTaskRequests { pending in
+            AlarmLogger.shared.info(pending.map { "\($0 is BGProcessingTaskRequest ? "processing" : "refresh") after \($0.earliestBeginDate?.formatted(date: .omitted, time: .shortened) ?? "?")" }.joined(separator: ", "))
         }
     }
 }

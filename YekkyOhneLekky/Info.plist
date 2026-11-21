@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>YekkyOhneLekky.refresh</string>
+		<string>YekkyOhneLekky.appRefresh</string>
 	</array>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>Set alarms for yom tov and shabbat</string>

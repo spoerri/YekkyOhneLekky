@@ -12,6 +12,5 @@
 1. donations
 2. national holidays for other than just USA
 3. zmanim for the sake of late alos and early krias shema
-4. schedule all weekdays in advance, to alarm after phone is off for days and app not running
-5. shabboses with early kaj davening, behab
-6. display two days for Next date for two day rosh chodesh 
+4. shabboses with early kaj davening, behab
+5. display two days for Next date for two day rosh chodesh 
