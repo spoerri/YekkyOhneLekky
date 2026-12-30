@@ -75,8 +75,6 @@ enum BackgroundRefresh {
     nonisolated static let identifier = "YekkyOhneLekky.refresh" //processing
     nonisolated static let appRefreshIdentifier = "YekkyOhneLekky.appRefresh"
     nonisolated static let interval = Duration.seconds(3 * 60 * 60)
-    //shorter, as app refresh runs are brief and the earliest time is only a floor: it gives iOS more chances, e.g. between a Shabbos alarm and the next day's
-    nonisolated static let appRefreshInterval = Duration.seconds(60 * 60)
     
     //Registered with BGTaskScheduler directly: SwiftUI's .backgroundTask only handles app refresh tasks, not processing tasks, and registering an identifier twice crashes
     nonisolated static func register(_ alarmActor: AlarmActor) {
@@ -136,12 +134,9 @@ enum BackgroundRefresh {
         //these are the default, but why not be explicit
         processing.requiresExternalPower = false
         processing.requiresNetworkConnectivity = false
-        processing.earliestBeginDate = Date(timeIntervalSinceNow: interval / .seconds(1))
-        
-        let appRefresh = BGAppRefreshTaskRequest(identifier: appRefreshIdentifier)
-        appRefresh.earliestBeginDate = Date(timeIntervalSinceNow: appRefreshInterval / .seconds(1))
-        
-        for request in [processing, appRefresh] as [BGTaskRequest] {
+        let earliest = Date(timeIntervalSinceNow: interval / .seconds(1))
+        for request in [processing, BGAppRefreshTaskRequest(identifier: appRefreshIdentifier)] as [BGTaskRequest] {
+            request.earliestBeginDate = earliest
             do {
                 try BGTaskScheduler.shared.submit(request)
             } catch {
@@ -149,9 +144,7 @@ enum BackgroundRefresh {
                 AlarmLogger.shared.error("Could not submit bg task request \(request.identifier): \(String(describing: error))")
             }
         }
-        BGTaskScheduler.shared.getPendingTaskRequests { pending in
-            AlarmLogger.shared.info(pending.map { "\($0 is BGProcessingTaskRequest ? "processing" : "refresh") after \($0.earliestBeginDate?.formatted(date: .omitted, time: .shortened) ?? "?")" }.joined(separator: ", "))
-        }
+        AlarmLogger.shared.info("refresh after \(earliest.formatted(date: .omitted, time: .shortened))")
     }
 }
 
