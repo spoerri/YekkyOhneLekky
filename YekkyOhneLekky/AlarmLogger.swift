@@ -58,7 +58,10 @@ public class AlarmLogger {
                 let predicate = #Predicate<AlarmLog> { $0.date < discardDate }
                 let count = try context.fetchCount(FetchDescriptor(predicate: predicate))
                 if count > 0 {
-                    try context.delete(model: AlarmLog.self, where: predicate)
+                    //one by one: a batch delete goes around the context, leaving LogView's @Query holding logs that are gone, which crashes when they're shown
+                    for log in try context.fetch(FetchDescriptor(predicate: predicate)) {
+                        context.delete(log)
+                    }
                     context.insert(AlarmLog(composedMessage: "deleted \(count) logs older than \(discardDate.formatted())", level: .info))
                     try context.save()
                 }

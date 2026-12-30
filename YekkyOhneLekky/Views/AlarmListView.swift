@@ -75,12 +75,15 @@ struct AlarmListView: View {
                     AlarmLogger.shared.error("Failed to initialize: \(error)")
                     showAlert = true
                 }
-                for alarm in alarms.filter({$0.nextDayToFire < AlarmModel.day(now) && $0.alarmType == .explicit && $0.name != AlarmLogic.Once}) {
-                    modelContext.delete(alarm)
-                }
                 //saved for the actor's context to see; scheduling is left to it (the app's foreground task runs it at launch), since scheduling from this context too would race with it
                 do {
                     try modelContext.save()
+                    try await SchedulingPause.run {
+                        for alarm in try modelContext.fetch(FetchDescriptor<AlarmModel>()) where alarm.nextDayToFire < AlarmModel.day(now) && alarm.alarmType == .explicit && alarm.name != AlarmLogic.Once {
+                            modelContext.delete(alarm)
+                        }
+                        try modelContext.save()
+                    }
                 } catch {
                     AlarmLogger.shared.error("Failed to save initialized alarms: \(error)")
                 }

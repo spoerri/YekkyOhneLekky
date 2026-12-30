@@ -28,6 +28,7 @@ struct EditAlarmView: View {
     @State private var selectedSound: String?
     
     @State private var showPermissionsDeniedAlert = false
+    @State private var isSaving = false
     
     var body: some View {
         NavigationStack {
@@ -49,7 +50,7 @@ struct EditAlarmView: View {
                             await saveAlarm()
                         }
                     }
-                    .disabled(alarmName.isEmpty)
+                    .disabled(alarmName.isEmpty || isSaving)
                 }
             }
         }
@@ -249,34 +250,41 @@ struct EditAlarmView: View {
     
     @MainActor
     private func saveAlarm() async {
+        if isSaving {
+            return //a second tap while the first waits its turn
+        }
+        isSaving = true
+        defer { isSaving = false }
         do {
             try await requestAlarmAuthorization()
-            let originalDayToFire = (editingAlarm.isEnabled && !isEnabled)
-                || (!editingAlarm.isExtra && isExtra)
-                || editingAlarm.nextDayToFire != nextDayToFire
-                ? editingAlarm.nextDayToFire : nil
-            let originalDaysOfWeek = editingAlarm.daysOfWeek
-            editingAlarm.daysOfWeek = daysOfWeek
-            editingAlarm.isEnabled = isEnabled
-            editingAlarm.isExtra = isExtra
-            editingAlarm.isGrouped = isGrouped
-            editingAlarm.selectedSound = selectedSound
-            editingAlarm.duration = duration
-            editingAlarm.repetitions = repetitions
-            editingAlarm.repetitionDelay = repetitionDelay
-            editingAlarm.hour = Calendar.current.component(.hour, from: selectedTime)
-            editingAlarm.minute = Calendar.current.component(.minute, from: selectedTime)
-            editingAlarm.maybeDayToFire = maybeDayToFire
-            editingAlarm.nextDayToFire = nextDayToFire
-            if alarmType == .explicit && isEnabled {
-                //again at saving, for a time that passed while the screen was open
-                let day = AlarmLogic.comingDayForOneOff(nextDayToFire, hour: editingAlarm.hour, minute: editingAlarm.minute, Testable.Date())
-                editingAlarm.maybeDayToFire = day
-                editingAlarm.nextDayToFire = day
+            try await SchedulingPause.run {
+                let originalDayToFire = (editingAlarm.isEnabled && !isEnabled)
+                    || (!editingAlarm.isExtra && isExtra)
+                    || editingAlarm.nextDayToFire != nextDayToFire
+                    ? editingAlarm.nextDayToFire : nil
+                let originalDaysOfWeek = editingAlarm.daysOfWeek
+                editingAlarm.daysOfWeek = daysOfWeek
+                editingAlarm.isEnabled = isEnabled
+                editingAlarm.isExtra = isExtra
+                editingAlarm.isGrouped = isGrouped
+                editingAlarm.selectedSound = selectedSound
+                editingAlarm.duration = duration
+                editingAlarm.repetitions = repetitions
+                editingAlarm.repetitionDelay = repetitionDelay
+                editingAlarm.hour = Calendar.current.component(.hour, from: selectedTime)
+                editingAlarm.minute = Calendar.current.component(.minute, from: selectedTime)
+                editingAlarm.maybeDayToFire = maybeDayToFire
+                editingAlarm.nextDayToFire = nextDayToFire
+                if alarmType == .explicit && isEnabled {
+                    //again at saving, for a time that passed while the screen was open
+                    let day = AlarmLogic.comingDayForOneOff(nextDayToFire, hour: editingAlarm.hour, minute: editingAlarm.minute, Testable.Date())
+                    editingAlarm.maybeDayToFire = day
+                    editingAlarm.nextDayToFire = day
+                }
+                AlarmLogger.shared.info("saveAlarm: \(editingAlarm.name)")
+                //TODO should actually not save any changes if there's an exception in AlarmLogic
+                try await AlarmLogic.saveAlarm(Testable.Date(), modelContext, editingAlarm, originalDaysOfWeek, originalDayToFire)
             }
-            AlarmLogger.shared.info("saveAlarm: \(editingAlarm.name)")
-            //TODO should actually not save any changes if there's an exception in AlarmLogic
-            try await AlarmLogic.saveAlarm(Testable.Date(), modelContext, editingAlarm, originalDaysOfWeek, originalDayToFire)
             dismiss()
         } catch {
             AlarmLogger.shared.error("Error saving alarm: \(error)")
