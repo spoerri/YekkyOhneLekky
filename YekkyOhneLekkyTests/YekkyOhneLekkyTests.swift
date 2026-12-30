@@ -556,6 +556,48 @@ struct YekkyOhneLekkyTests {
         #expect(all.first { $0.name == "Yom Kippur" }?.hour == 6)
     }
     
+    //bug: a store that couldn't be opened was deleted, and looked for in the wrong folder
+    @Test func setAsideKeepsTheStoreAsBackup() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(AlarmStore.isWritable(folder))
+        let store = folder.appending(path: "default.store")
+        #expect(!AlarmStore.isReadable(store))
+        for contents in ["old", "new"] { //the second replaces the first's backup
+            try Data(contents.utf8).write(to: store)
+            try Data(contents.utf8).write(to: folder.appending(path: "default.store-wal"))
+            #expect(AlarmStore.isReadable(store))
+            try AlarmStore.setAside(store)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == ["default.store.bak", "default.store.bak-wal"])
+        #expect(try Data(contentsOf: folder.appending(path: "default.store.bak")) == Data("new".utf8))
+    }
+    
+    @MainActor final class Events {
+        var all: [String] = []
+    }
+    
+    //doesn't schedule anything, since the other tests' mock managers could be swapped in while it waits
+    @Test func pausesDontOverlap() async throws {
+        let actor = AlarmActor(modelContainer: container)
+        let events = Events()
+        let first = Task { @MainActor in
+            try await actor.whilePaused {
+                events.all.append("first starts")
+                try await Task.sleep(for: .milliseconds(300))
+                events.all.append("first ends")
+            }
+        }
+        while events.all.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try await actor.whilePaused {
+            events.all.append("second")
+        }
+        try await first.value
+        #expect(events.all == ["first starts", "first ends", "second"])
+    }
+    
     func at(_ hour: Int, _ minute: Int, on: Date) -> Date {
         return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: on)!
     }

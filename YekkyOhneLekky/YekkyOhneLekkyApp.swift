@@ -14,33 +14,21 @@ extension Logger {
 @main
 struct YekkyOhneLekkyApp: App {
     @Environment(\.scenePhase) private var phase
-    @State private var showAlert = false
+    @State private var showAlert: Bool
     let container: ModelContainer
     let alarmActor: AlarmActor
     
     init() {
-        do {
-            container = try ModelContainer(for: AlarmModel.self, AlarmLogger.AlarmLog.self)
-        } catch {
-            let applicationSupportURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            let storeURL = applicationSupportURL.appending(path: "default.store")
-            
-            do {
-//                try FileManager.default.copyItem(at: storeURL, to: storeURL.appending(path: "bak")) //reason=Can't find or automatically infer mapping model for migration, NSUnderlyingError=0x600000ca9380 {Error Domain=NSCocoaErrorDomain Code=134190 "(null)" UserInfo={entity=AlarmModel, property=nextDayToFire, reason=Source and destination attribute types are incompatible}}
-                try FileManager.default.removeItem(at: storeURL)
-                //sqlite keeps uncommitted pages beside the store; left behind, they can stop the new store from opening
-                try? FileManager.default.removeItem(at: URL(filePath: storeURL.path() + "-wal"))
-                try? FileManager.default.removeItem(at: URL(filePath: storeURL.path() + "-shm"))
-                container = try ModelContainer(for: AlarmModel.self, AlarmLogger.AlarmLog.self)
-                AlarmLogger.shared.error("Remove persistence store")
-                showAlert = true
-            } catch {
-                fatalError("Failed to initialize ModelContainer")
-            }
-        }
+        let store = AlarmStore.open()
+        container = store.container
+        _showAlert = State(initialValue: store.wasReset)
         alarmActor = AlarmActor(modelContainer: container)
         AlarmLogger.shared.modelContext = container.mainContext
+        if store.wasReset {
+            AlarmLogger.shared.error("Set aside a store that couldn't be opened")
+        }
         let alarmActorCopy = alarmActor
+        SchedulingPause.alarmActor = alarmActorCopy
         AppDependencyManager.shared.add { alarmActorCopy }
         BackgroundRefresh.register(alarmActorCopy) //must be before launch finishes, which is after the App's init
     }
